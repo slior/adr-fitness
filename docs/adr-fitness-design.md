@@ -2,24 +2,25 @@
 
 `adr-fitness` reads a project's architecture decision records and the YAML sidecar next to each one.
 
-It builds a model of the TypeScript sources and JSON configs, and then reports whether the claims in those sidecars hold.
+It builds a model of the TypeScript sources and JSON configs, and then reports whether the claims in those sidecars hold. `plan` applies a design plan's declared changes to that model and reports the same claims against the overlay.
 
 ## Operation
 
 Build the CLI from the repository root before running it.
 
 ```bash
-npx nx build adr-fitness
+npm run build
 ```
 
-The build compiles `src/` with `tsc`, then runs `scripts/postbuild.mjs`. That script prepends `#!/usr/bin/env node` to `dist/bin.js` and copies `src/api-contract.json` into `dist/`.
+The build compiles `src/` with `tsc`, then runs `scripts/postbuild.mjs`. That script prepends `#!/usr/bin/env node` to `dist/bin.js` and copies `src/api-contract.json` and `src/llm-prompt.md` into `dist/`.
 
-Run the built file with Node. The optional `root` is the project directory and defaults to the current working directory. The tool reads `adr-fitness.config.json` from that directory. A missing file uses the defaults in `loadConfig`.
+Run the executable with `npx`. The optional `root` is the project directory and defaults to the current working directory. The tool reads `adr-fitness.config.json` from that directory. A missing file uses the defaults in `loadConfig`.
 
 ```bash
-node tools/adr-fitness/dist/bin.js check [root]
-node tools/adr-fitness/dist/bin.js rehash [root]
-node tools/adr-fitness/dist/bin.js --help
+npx adr-fitness check [root]
+npx adr-fitness rehash [root]
+npx adr-fitness plan <plan.md> [root]
+npx adr-fitness --help
 ```
 
 `check` reads the ADRs and their sidecars, runs the meta-checks, builds the repository model, evaluates the claims, and prints a report on stdout.
@@ -38,17 +39,26 @@ node tools/adr-fitness/dist/bin.js --help
 | 1 | An ADR has no decision section to hash, or a check file's import closure failed. |
 | 2 | The config or the ADR directory could not be read. |
 
-`--help` and `-h` print `Usage: adr-fitness <check|rehash> [args]` to stderr and exit 0.  
-No arguments print the same line and exit 2.  
-An unknown command prints `unknown command: <name>` to stderr and exits 2.
+`plan` reads one `adr-fitness` declared-changes block from a design plan, applies it to the repository model as an overlay, runs the check functions against that overlay, and prints a JSON report on stdout.
 
-`check` and `rehash` write their text, including their own errors, to stdout. If `main` throws, `src/bin.ts` prints the message to stderr and exits 1.
+| Exit | Meaning |
+| --- | --- |
+| 0 | The block is valid, every entry applies, meta-checks pass, and no claim is a violation. |
+| 1 | A meta-check failed, the block is missing, duplicated, or malformed, an entry could not be applied, or a claim is a violation. |
+| 2 | The config, the project, or the plan file could not be read, or a source file could not be parsed into the model. |
+
+`--help` and `-h` print `Usage: adr-fitness <check|rehash|plan> [args]` to stderr and exit 0.  
+No arguments print the same line and exit 2.  
+An unknown command prints `unknown command: <name>` to stderr and exits 2.  
+`plan` without a path prints `Usage: adr-fitness plan <plan.md> [root]` to stderr and exits 2.
+
+`check`, `rehash`, and `plan` write their text, including their own errors, to stdout. If `main` throws, `src/bin.ts` prints the message to stderr and exits 1.
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `npx nx typecheck adr-fitness` | Typechecks `src`, including the spec files. | Uses `tsconfig.spec.json` and does not emit JavaScript. |
-| `npx nx lint adr-fitness` | Lints the package directory. | Uses ESLint. |
-| `npx nx test adr-fitness` | Runs the unit tests with Jest. | The Jest config drops the `@example/model` mapper and ignores `fixtures/`. |
+| `npm run typecheck` | Typechecks `src`, including the spec files. | Uses `tsconfig.spec.json` and does not emit JavaScript. |
+| `npm run lint` | Lints the package directory. | Uses ESLint. |
+| `npm test` | Runs the unit tests with Jest. | Uses the standalone `jest.config.cjs` and ignores `fixtures/`. |
 
 ## Main Modules
 
@@ -60,7 +70,7 @@ Starts the process, chooses a command, and turns that command's result into stdo
 
 The entry point is `src/bin.ts`. It calls `main` in `src/cli.ts` with the arguments after the script path.
 
-Node calls `main`. `main` calls `runCheck(root)` or `runRehash(root)`, writes the returned text to stdout, and returns the code to `bin.ts`.
+Node calls `main`. `main` calls `runCheck(root)`, `runRehash(root)`, or `runPlan(root, planPath)`, writes the returned text to stdout, and returns the code to `bin.ts`. `plan` with no path writes `PLAN_USAGE` and returns 2.
 
 ### Project loader
 
@@ -68,7 +78,7 @@ Reads the project configuration, the ADR markdown, and the `*.fitness.yaml` side
 
 The entry points are `loadConfig` in `src/config.ts` and `loadProject` in `src/load.ts`. `loadProject` calls `parseSidecar` in `src/sidecar.ts` for each sidecar file.
 
-Check and Rehash each call `loadConfig`, then `loadProject`. `loadConfig` returns a `ProjectConfig`. `loadProject` returns a `LoadResult`: the ADRs, the valid sidecars, every sidecar path that was present, parse failures, and a read error when the ADR directory cannot be read.
+Check, Plan, and Rehash each call `loadConfig`, then `loadProject`. `loadConfig` returns a `ProjectConfig`. `loadProject` returns a `LoadResult`: the ADRs, the valid sidecars, every sidecar path that was present, parse failures, and a read error when the ADR directory cannot be read.
 
 ### Check
 
@@ -86,13 +96,21 @@ The entry point is `runRehash` in `src/rehash.ts`. It returns `{ code, text }` a
 
 The CLI calls `runRehash`. For each sidecar paired with an ADR of the same number, it writes a new YAML document at the sidecar path.
 
+### Plan
+
+Runs the `plan` command and formats its JSON report.
+
+The entry point is `runPlan` in `src/plan-cmd.ts`. It returns `{ code, text }`. The text comes from `serializePlanReport` in `src/plan-report.ts`.
+
+The CLI calls `runPlan`. Inside the command, `parseDeclaredChangesBlock` in `src/declared-changes.ts` reads the plan's declared-changes block, and `applyDeclaredChanges` in `src/overlay.ts` applies that block to the repository model.
+
 ### Meta-checks
 
 Checks that the ADR records are internally consistent before any claim function runs.
 
 The entry point is `runMetaChecks` in `src/meta.ts`. It returns `MetaFailure` values for pairing, claim ids, decision hashes, check hashes, exported check functions, spec tags, and supersession links.
 
-Check calls `runMetaChecks` after a successful load and concatenates `LoadResult.loadErrors` (sidecar parse failures) onto that list. Tag collection for spec claims is `collectClaimTags` in `src/tags.ts`, called from `runMetaChecks`.
+Check and Plan call `runMetaChecks` after a successful load and concatenate `LoadResult.loadErrors` (sidecar parse failures) onto that list. Tag collection for spec claims is `collectClaimTags` in `src/tags.ts`, called from `runMetaChecks`.
 
 ### Check runtime
 
@@ -100,7 +118,7 @@ Loads a check file, finds its import closure, and runs one exported function ins
 
 The entry points are `runClaimCheck` in `src/check-run.ts`, `resolveCheckClosure` in `src/check-resolve.ts`, and `loadExport`, `listFunctionExports`, and `callCheck` in `src/check-load.ts`.
 
-Check calls `runClaimCheck` with the project config, the repository model, the ADR number, and the export name. Meta-checks and Rehash call `resolveCheckClosure`. Meta-checks also call `listFunctionExports` to compare the file's function exports with the claim names.
+Check and Plan call `runClaimCheck` with the project config, the repository model, the ADR number, and the export name. Meta-checks and Rehash call `resolveCheckClosure`. Meta-checks also call `listFunctionExports` to compare the file's function exports with the claim names.
 
 ### Repository model
 
@@ -108,7 +126,7 @@ Builds a frozen model of the project's TypeScript sources, packages, and JSON co
 
 The entry points are `buildModel` in `src/build-model.ts` and `createQuery` in `src/query.ts`.
 
-Check calls `buildModel`. The check runtime calls `createQuery` and passes the resulting `Query` into the check function.
+Check and Plan call `buildModel`. The check runtime calls `createQuery` and passes the resulting `Query` into the check function.
 
 ### Hashing
 
@@ -122,7 +140,7 @@ Meta-checks call them to compare the hashes stored in a sidecar. Rehash calls th
 
 The type contract a check file compiles against.
 
-The package entry is `src/api.ts`, which re-exports types only. Check authors compile against the ambient module in `src/adr-fitness.d.ts`. `src/check-api.ts` defines `Check` and `Violation`.
+The package entry is `src/api.ts`, which re-exports types only. Check authors compile against the published declarations in `dist/api.d.ts`. `src/adr-fitness.d.ts` remains an unpublished fixture helper. `src/check-api.ts` defines `Check` and `Violation`.
 
 A check file imports `Query`, `Check`, and `Violation` from `"adr-fitness"`. The check runtime calls the exported function with that shape: `(query: Query) => readonly Violation[]`. A runtime `require("adr-fitness")` receives a frozen empty object from `src/check-load.ts`.
 
@@ -134,6 +152,7 @@ Arrows point from the module that calls to the module it calls.
 flowchart TB
   cli["CLI"]
   check["Check"]
+  plan["Plan"]
   rehash["Rehash"]
   loader["Project loader"]
   meta["Meta-checks"]
@@ -143,11 +162,16 @@ flowchart TB
   api["Check API"]
 
   cli -->|"runCheck"| check
+  cli -->|"runPlan"| plan
   cli -->|"runRehash"| rehash
   check -->|"loadConfig, loadProject"| loader
   check -->|"runMetaChecks"| meta
   check -->|"buildModel"| model
   check -->|"runClaimCheck"| runtime
+  plan -->|"loadConfig, loadProject"| loader
+  plan -->|"runMetaChecks"| meta
+  plan -->|"buildModel"| model
+  plan -->|"runClaimCheck"| runtime
   rehash -->|"loadConfig, loadProject"| loader
   rehash -->|"decisionHash, computeChecksHash"| hashing
   rehash -->|"resolveCheckClosure"| runtime
@@ -158,9 +182,11 @@ flowchart TB
   api -->|"Query and model types"| model
 ```
 
-**CLI** depends on Check and Rehash. It dispatches the two commands and returns their exit codes.
+**CLI** depends on Check, Plan, and Rehash. It dispatches the three commands and returns their exit codes.
 
 **Check** depends on the project loader to read the config, the ADRs, and the sidecars. It depends on meta-checks for the structural failures. It depends on the repository model for the `RepoModel` the claims inspect. It depends on the check runtime to evaluate an automated claim.
+
+**Plan** depends on the project loader for the same read. It depends on meta-checks for the structural failures. It depends on the repository model for the `RepoModel` the overlay starts from. It depends on the check runtime to evaluate an automated claim against the overlay.
 
 **Rehash** depends on the project loader for the same read. It depends on hashing for the new `decisionHash` and `checksHash`. It depends on the check runtime for the import closure that `computeChecksHash` covers.
 
@@ -210,11 +236,11 @@ flowchart LR
 
 The light blue rectangle is `adr-fitness`. Parallelograms are third-party libraries. Arrows point from the thing that needs something to the thing it needs. Node and check modules are incoming. The libraries and the three data files are outgoing.
 
-`package.json` declares one dependency: the peer `typescript`. `yaml`, `picomatch`, `fast-glob`, `ignore`, `jest`, `@types/node`, and `@types/picomatch` are imported or used by the Nx targets and are declared on the repository root `package.json`.
+`package.json` declares `yaml`, `picomatch`, `fast-glob`, and `ignore` as `dependencies`. TypeScript remains a peer (`>=5.0.0 <7`). `jest`, `@types/node`, and `@types/picomatch` are this package's `devDependencies`.
 
 ### Outgoing
 
-**`typescript`** (runtime, peer `>=5.0.0`). `parse-module.ts` parses source files. `configs.ts` and `resolve.ts` use `ts.parseJsonConfigFileContent` and `ts.resolveModuleName`. `check-load.ts` transpiles check files with `ts.transpileModule`. The repository pins `5.9.3`.
+**`typescript`** (runtime, peer `>=5.0.0 <7`). `parse-module.ts` parses source files. `configs.ts` and `resolve.ts` use `ts.parseJsonConfigFileContent` and `ts.resolveModuleName`. `check-load.ts` transpiles check files with `ts.transpileModule`. This package's `devDependencies` pin `5.9.3`.
 
 **`yaml`** (runtime, `2.9.1`). `sidecar.ts` parses sidecar text with `parse`. `rehash.ts` writes a sidecar back with `stringify`.
 
@@ -224,19 +250,17 @@ The light blue rectangle is `adr-fitness`. Parallelograms are third-party librar
 
 **`ignore`** (runtime, `7.0.14`). `discover.ts` builds one ignore set from the root and nested `.gitignore` files and drops ignored paths. It also ignores `node_modules`.
 
-**`jest`** (test, `29.7.0`). The Nx `test` target runs Jest with `jest.config.cjs` and the shared `packageJest` preset. `ts-jest` compiles the specs. `@types/jest` types the test files. Both are repository devDependencies and serve that test run.
+**`jest`** (test, `29.7.0`). `npm test` runs Jest with the standalone `jest.config.cjs`. `ts-jest` compiles the specs. `@types/jest` types the test files. Both are this package's `devDependencies` and serve that test run.
 
-**`@types/node`** (compile, `22.17.0`). `tsconfig.lib.json` sets `"types": ["node"]` for `fs`, `path`, `vm`, `crypto`, and the other Node imports. `tsconfig.spec.json` sets `"types": ["jest", "node"]`. `tsconfig.json` references those two projects and lists no files of its own, so an editor assigns `*.spec.ts` to the spec project.
+**`@types/node`** (compile, `22.17.0`). `tsconfig.lib.json` sets `"types": ["node"]` for `fs`, `path`, `vm`, `crypto`, and the other Node imports. `tsconfig.spec.json` sets `"types": ["jest", "node"]`.
 
 **`@types/picomatch`** (compile, `4.0.3`). Types for the `picomatch` import.
 
 ### Incoming
 
-**Node.** The user runs `node tools/adr-fitness/dist/bin.js`. `bin.ts` calls `main` and sets the process exit code. `cli.ts` writes `check` and `rehash` text to stdout. Usage and unknown-command text go to stderr.
+**Node.** The user runs `npx adr-fitness`. `bin.ts` calls `main` and sets the process exit code. `cli.ts` writes `check`, `rehash`, and `plan` text to stdout. Usage, `plan` usage, and unknown-command text go to stderr.
 
-**Check modules.** A file in `checksDir` imports types from `"adr-fitness"`. `adr-fitness.d.ts` supplies those types to the check's compiler. At runtime `check-load.ts` resolves a `require("adr-fitness")` to a frozen empty object, so the import is type-only.
-
-No other workspace package imports `adr-fitness` or lists it in `dependsOn`.
+**Check modules.** A file in `checksDir` imports types from `"adr-fitness"`. The published declarations in `dist/api.d.ts` supply those types to the check's compiler. At runtime `check-load.ts` resolves a `require("adr-fitness")` to a frozen empty object, so the import is type-only.
 
 **`adr-fitness.config.json`.** Optional file in the project root passed to the CLI. `loadConfig` reads it. A missing file uses the defaults in `config.ts`.
 
@@ -257,8 +281,12 @@ flowchart TB
 
   subgraph commands [Commands]
     checkCmd["check-cmd.ts"]
+    planCmd["plan-cmd.ts"]
     rehash["rehash.ts"]
     report["report.ts"]
+    planReport["plan-report.ts"]
+    declaredChanges["declared-changes.ts"]
+    overlay["overlay.ts"]
   end
 
   subgraph records [ADR records]
@@ -287,6 +315,7 @@ flowchart TB
     model["model.ts"]
     query["query.ts"]
     pointer["json-pointer.ts"]
+    coherence["coherence.ts"]
   end
 
   subgraph surface [Public types]
@@ -297,6 +326,7 @@ flowchart TB
 
   bin --> cli
   cli --> checkCmd
+  cli --> planCmd
   cli --> rehash
   checkCmd --> config
   checkCmd --> load
@@ -304,6 +334,21 @@ flowchart TB
   checkCmd --> buildModel
   checkCmd --> checkRun
   checkCmd --> report
+  planCmd --> config
+  planCmd --> load
+  planCmd --> meta
+  planCmd --> buildModel
+  planCmd --> declaredChanges
+  planCmd --> overlay
+  planCmd --> checkRun
+  planCmd --> planReport
+  overlay --> declaredChanges
+  overlay --> configs
+  overlay --> resolveMod
+  overlay --> model
+  overlay --> pointer
+  overlay --> buildModel
+  overlay --> coherence
   rehash --> config
   rehash --> load
   rehash --> decision
@@ -326,6 +371,7 @@ flowchart TB
   buildModel --> parseModule
   buildModel --> resolveMod
   buildModel --> model
+  buildModel --> coherence
   query --> model
   query --> pointer
   configs --> pointer
@@ -446,7 +492,7 @@ Chooses a command from the first argument.
 
 | Function | Responsibility |
 | --- | --- |
-| `main` | Missing argv writes usage to stderr and returns 2. `--help` and `-h` write the same line and return 0. `check` and `rehash` take an optional root, defaulting to `process.cwd()`, write the command text to stdout, and return its code. Any other word writes `unknown command: <name>` to stderr and returns 2. |
+| `main` | Missing argv writes usage to stderr and returns 2. `--help` and `-h` write the same line and return 0. `check` and `rehash` take an optional root, defaulting to `process.cwd()`, write the command text to stdout, and return its code. `plan` takes a plan path and an optional root. A missing plan path writes `PLAN_USAGE` to stderr and returns 2. Any other word writes `unknown command: <name>` to stderr and returns 2. |
 
 ### `check-cmd.ts`
 
@@ -464,6 +510,39 @@ Rewrites `decisionHash` and, when a check file exists, `checksHash` on each side
 | Function | Responsibility |
 | --- | --- |
 | `runRehash` | Returns `{ code, text }`. Config and read failures return code 2. A missing decision section returns code 1 and names the ADR. A check-closure failure writes the new decision hash, keeps the previous `checksHash`, and returns code 1. A finished run returns code 0 and empty text. |
+
+### `plan-cmd.ts`
+
+Runs `plan`: load the project, meta-check it, build the repo model, apply the plan's declared changes, evaluate claims against the overlay, and serialize the JSON report.
+
+| Function | Responsibility |
+| --- | --- |
+| `runPlan` | Returns `{ code, text }`. Config, read, plan-file, and model failures return code 2 and the error text. Meta-check failures and a missing, duplicated, or malformed block return code 1 and a JSON report whose check-function claims are `not-covered` with reason `not-evaluated`. Otherwise code 1 when any entry could not be applied or any claim is a `violation`, and code 0 when both are clear. |
+
+### `declared-changes.ts`
+
+Reads the single `adr-fitness` fence in a plan and returns the declared edits.
+
+| Function | Responsibility |
+| --- | --- |
+| `parseDeclaredChangesBlock` | Finds exactly one `adr-fitness` fence. `changes: none` yields kind `none`. Any other object must use only the declared-change list names. A missing, repeated, or malformed block returns an error. |
+
+### `overlay.ts`
+
+Applies declared changes to a frozen `RepoModel` and recomputes packages, import targets, and coherence.
+
+| Function | Responsibility |
+| --- | --- |
+| `applyDeclaredChanges` | A `none` block returns a deep-frozen clone and no errors. Otherwise removals apply first, then additions. Entry and coherence failures stay in `errors`, and the model is still returned. |
+
+### `plan-report.ts`
+
+Builds and serializes the JSON report `plan` prints.
+
+| Function | Responsibility |
+| --- | --- |
+| `buildPlanReport` | Collects the plan path, block state, entry errors, meta failures, claim outcomes, and counts. |
+| `serializePlanReport` | Writes canonical JSON: 2-space indent, trailing newline, and stable key order. |
 
 ### `config.ts`
 
@@ -504,12 +583,12 @@ Hashes the decision section of an ADR.
 
 ### `meta.ts`
 
-Collects structural failures before claim functions run. `runCheck` prepends `loadErrors` (rule 2) to this list.
+Collects structural failures before claim functions run. `runCheck` and `runPlan` prepend `loadErrors` (rule 2) to this list.
 
 | Function | Responsibility |
 | --- | --- |
 | `compareAdr` | Orders ADR numbers numerically, then by path. An undefined number sorts after a defined one. `report.ts` uses it. |
-| `runMetaChecks` | Returns failures for rules 1, 3, 4, 5, 6, 7, and 8, sorted by rule, ADR number, then message. Rule 2 stays on `LoadResult.loadErrors` and `runCheck` joins the two lists. An optional `apiContractBytes` replaces the shipped `api-contract.json` bytes. |
+| `runMetaChecks` | Returns failures for rules 1, 3, 4, 5, 6, 7, and 8, sorted by rule, ADR number, then message. Rule 2 stays on `LoadResult.loadErrors` and `runCheck` and `runPlan` join the two lists. An optional `apiContractBytes` replaces the shipped `api-contract.json` bytes. |
 
 | Rule | What it checks |
 | --- | --- |
@@ -726,28 +805,32 @@ Produces the JSON snapshot that `checksHash` binds check files to.
 
 ### `adr-fitness.d.ts`
 
-Declares module `"adr-fitness"` with the same public types `api.ts` re-exports: `JsonValue`, `Evidence`, `Module`, `Package`, `Config`, `ImportKind`, `ImportTarget`, `Import`, `Call`, `Export`, `StatementKind`, `SelectOptions`, `ImportOptions`, `Query`, `Violation`, and `Check`. Check files point their TypeScript `paths` at this file. The CLI loads the `.json` contract, not this declaration.
+Declares module `"adr-fitness"` with the same public types `api.ts` re-exports: `JsonValue`, `Evidence`, `Module`, `Package`, `Config`, `ImportKind`, `ImportTarget`, `Import`, `Call`, `Export`, `StatementKind`, `SelectOptions`, `ImportOptions`, `Query`, `Violation`, and `Check`. This file is an unpublished fixture helper. Fixture check files point their TypeScript `paths` at it. Published check authors compile against `dist/api.d.ts`. The CLI loads the `.json` contract, not this declaration.
 
 ## Flows
 
 ### `main`
 
-The user runs `node tools/adr-fitness/dist/bin.js` with one command. `bin.ts` passes the arguments after the script path to `main`. `main` either answers from `cli.ts` or delegates to `runCheck` or `runRehash`.
+The user runs `npx adr-fitness` with one command. `bin.ts` passes the arguments after the script path to `main`. `main` either answers from `cli.ts` or delegates to `runCheck`, `runRehash`, or `runPlan`.
 
 ```mermaid
 flowchart TD
-  start([User runs node dist/bin.js]) --> callMain["bin.ts calls main"]
+  start([User runs npx adr-fitness]) --> callMain["bin.ts calls main"]
   callMain --> branch{first argument}
   branch -->|absent| usageFail["main writes usage to stderr and returns 2"]
   branch -->|--help or -h| usageOk["main writes usage to stderr and returns 0"]
   branch -->|check| checkPath["main calls runCheck"]
   branch -->|rehash| rehashPath["main calls runRehash"]
+  branch -->|plan| planBranch{plan path present?}
+  planBranch -->|no| planUsage["main writes PLAN_USAGE to stderr and returns 2"]
+  planBranch -->|yes| planPath["main calls runPlan"]
   branch -->|anything else| unknown["main writes unknown command to stderr and returns 2"]
   checkPath --> stdout["cli writes the text to stdout and bin exits with the code"]
   rehashPath --> stdout
+  planPath --> stdout
 ```
 
-Usage text is `Usage: adr-fitness <check|rehash> [args]`. The root argument, when present, is `argv[1]`. When it is absent, both commands use `process.cwd()`. A throw from `main` skips this dispatch: `bin.ts` writes the error message to stderr and exits 1.
+Usage text is `Usage: adr-fitness <check|rehash|plan> [args]`. For `check` and `rehash`, the root argument, when present, is `argv[1]`. When it is absent, those commands use `process.cwd()`. For `plan`, the plan path is `argv[1]` and the optional root is `argv[2]`. `plan` with no path writes `Usage: adr-fitness plan <plan.md> [root]` and returns 2. A throw from `main` skips this dispatch: `bin.ts` writes the error message to stderr and exits 1.
 
 ### `runCheck`
 
@@ -774,7 +857,7 @@ sequenceDiagram
   participant Run as check-run
   participant Rep as report
 
-  User->>Bin: node dist/bin.js check [root]
+  User->>Bin: npx adr-fitness check [root]
   Bin->>Cli: main(argv)
   Cli->>Cmd: runCheck(root)
   Cmd->>Cfg: loadConfig(root)
@@ -878,7 +961,7 @@ sequenceDiagram
   participant Resolve as check-resolve
   participant Hash as checks-hash
 
-  User->>Bin: node dist/bin.js rehash [root]
+  User->>Bin: npx adr-fitness rehash [root]
   Bin->>Cli: main(argv)
   Cli->>Rehash: runRehash(root)
   Rehash->>Cfg: loadConfig(root)
@@ -927,9 +1010,95 @@ sequenceDiagram
   Bin-->>User: process.exit(code)
 ```
 
+### `runPlan`
+
+`main` calls `runPlan` for the `plan` command and writes the returned JSON to stdout. The plan path is resolved against the current working directory.
+
+1. `loadConfig` reads `adr-fitness.config.json`. A throw becomes code 2.
+2. `loadProject` reads `adrDir`. A `readError` becomes code 2.
+3. The plan file is read. A read failure becomes code 2.
+4. `runMetaChecks` runs as in `runCheck`. A non-empty combined meta list returns code 1 and a JSON report. Check-function claims are `not-covered` with reason `not-evaluated`. The block is still parsed so `blockFound` and `blockErrors` are filled.
+5. `buildModel` builds the repository model. A model error becomes code 2.
+6. `parseDeclaredChangesBlock` reads the plan. A missing, duplicated, or malformed block returns code 1 and a JSON report whose check-function claims are `not-covered` with reason `not-evaluated`.
+7. `applyDeclaredChanges` overlays the declared edits. `runClaimCheck` evaluates each automated check claim against the overlay. Spec, llm, manual, none, and superseded claims are `not-covered`.
+8. `serializePlanReport` writes the JSON. The exit code is 1 when any entry error is present or any claim is a `violation`, and 0 otherwise.
+
+```mermaid
+sequenceDiagram
+  actor User
+  participant Bin as bin
+  participant Cli as cli
+  participant Plan as plan-cmd
+  participant Cfg as config
+  participant Load as load
+  participant Meta as meta
+  participant Build as build-model
+  participant Decl as declared-changes
+  participant Overlay as overlay
+  participant Run as check-run
+  participant Rep as plan-report
+
+  User->>Bin: npx adr-fitness plan plan.md [root]
+  Bin->>Cli: main(argv)
+  Cli->>Plan: runPlan(root, planPath)
+  Plan->>Cfg: loadConfig(root)
+  alt config throws
+    Cfg-->>Plan: Error
+    Plan-->>Cli: code 2, error text
+  else config loaded
+    Cfg-->>Plan: ProjectConfig
+    Plan->>Load: loadProject(cfg)
+    alt readError
+      Load-->>Plan: readError
+      Plan-->>Cli: code 2, error text
+    else project loaded
+      Load-->>Plan: LoadResult
+      Plan->>Plan: read plan file
+      alt plan unreadable
+        Plan-->>Cli: code 2, error text
+      else plan read
+        Plan->>Meta: runMetaChecks(cfg, loaded)
+        Meta-->>Plan: MetaFailure[]
+        alt meta failure
+          Plan->>Decl: parseDeclaredChangesBlock
+          Plan->>Rep: serializePlanReport
+          Plan-->>Cli: code 1, JSON report
+        else meta clear
+          Plan->>Build: buildModel(cfg)
+          alt model error
+            Build-->>Plan: error
+            Plan-->>Cli: code 2, error text
+          else model built
+            Build-->>Plan: RepoModel
+            Plan->>Decl: parseDeclaredChangesBlock
+            alt block error
+              Decl-->>Plan: error
+              Plan->>Rep: serializePlanReport
+              Plan-->>Cli: code 1, JSON report
+            else block parsed
+              Decl-->>Plan: DeclaredChanges
+              Plan->>Overlay: applyDeclaredChanges
+              Overlay-->>Plan: overlay model and entry errors
+              loop each automated check claim
+                Plan->>Run: runClaimCheck
+                Run-->>Plan: ClaimCheckResult
+              end
+              Plan->>Rep: serializePlanReport
+              Rep-->>Plan: JSON text
+              Plan-->>Cli: code 0 or 1, JSON report
+            end
+          end
+        end
+      end
+    end
+  end
+  Cli-->>User: stdout text
+  Bin-->>User: process.exit(code)
+```
+
 ### `checksHash` and the API contract
 
-`checksHash` records two facts together: the text of a check file and its helpers, and the `Query` behavior shipped with this build of adr-fitness. `check` recomputes that digest and compares it with the sidecar. A match means both facts are unchanged since `rehash` wrote the sidecar. A mismatch means one of them changed. The message does not say which.
+`checksHash` records two facts together: the text of a check file and its helpers, and the `Query` behavior shipped with this build of adr-fitness. `check` and `plan` recompute that digest and compare it with the sidecar. A match means both facts are unchanged since `rehash` wrote the sidecar. A mismatch means one of them changed. The message does not say which.
 
 `decisionHash` is a different value. It covers the ADR's decision section only.
 
@@ -968,7 +1137,7 @@ Sidecars already written in that loop stay written. A sidecar with no paired ADR
 
 #### When it is checked
 
-`runCheck` calls `runMetaChecks` before any claim function runs. Rule 5 runs only when `checksDir` exists. It reads the same shipped contract, resolves the same closure, and recomputes `computeChecksHash`.
+`runCheck` and `runPlan` call `runMetaChecks` before any claim function runs. Both join `LoadResult.loadErrors` with that list. Rule 5 runs only when `checksDir` exists. It reads the same shipped contract, resolves the same closure, and recomputes `computeChecksHash`.
 
 | Check file | Closure | `checksHash` on the sidecar | Rule 5 |
 | --- | --- | --- | --- |
@@ -980,11 +1149,13 @@ Sidecars already written in that loop stay written. A sidecar with no paired ADR
 | present | resolves | equal to the new digest | The hash passes. |
 | present | resolves | different | `checksHash is stale; run adr-fitness rehash`. |
 
-A stale hash, a missing hash, or a closure failure is a meta-check failure. `runCheck` still lists each claim, but an automated claim becomes `none` with reason `not evaluated: meta-check failure`. The check function does not run. The exit code is 1.
+A stale hash, a missing hash, or a closure failure is a meta-check failure. The check function does not run. The exit code is 1.
+
+`runCheck` still lists each claim, but an automated check claim becomes `none` with reason `not evaluated: meta-check failure`. `runPlan` returns a JSON report and does not build the overlay. Check-function claims in that report are `not-covered` with reason `not-evaluated`.
 
 ```mermaid
 flowchart TD
-  start["runCheck reaches rule 5"] --> dir{"checksDir exists?"}
+  start["runCheck or runPlan reaches rule 5"] --> dir{"checksDir exists?"}
   dir -->|no| skip["rules 5 and 6 do not run"]
   dir -->|yes| file{"check file exists?"}
   file -->|no| stored{"sidecar has checksHash?"}

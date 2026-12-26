@@ -1,44 +1,36 @@
 # adr-fitness
 
-adr-fitness reads a project's architecture decision records and the YAML sidecar next to each one, then reports whether the sidecars still match the decisions and whether the code still honors them. It does not import the host project. `check` runs meta-checks on the sidecars, builds a model of the project's TypeScript sources and JSON configs, and runs each claim's check function against that model. `plan` runs the same check functions against a design plan's declared changes before the plan is implemented. `rehash` rewrites the hashes a sidecar stores.
+adr-fitness reads a project's architecture decision records and the YAML sidecar next to each one, then reports whether the sidecars still match the decisions and whether the code still honors them. `check` runs meta-checks on the sidecars, builds a model of the project's TypeScript sources and JSON configs, and runs each claim's check function against that model. `plan` runs the same check functions against a design plan's declared changes before the plan is implemented. `rehash` rewrites the hashes a sidecar stores.
 
-Run the commands below from the repository root. The project is not an npm workspace, so the binary is the built file, not `npx adr-fitness`.
+## Install
 
-## Build, test, and run
+Requires Node.js 18.18 or newer and TypeScript `>=5.0.0 <7`.
 
-Install dependencies once, from the repository root. Node.js 18 or newer.
+```bash
+npm install --save-dev adr-fitness
+```
+
+The package installs the `adr-fitness` executable. Check files import types from `"adr-fitness"`. With `moduleResolution` `node16`, `nodenext`, or `bundler`, TypeScript reads `exports["."].types` and resolves `dist/api.d.ts`. With `moduleResolution` `node` or `node10`, TypeScript ignores `exports` and reads the top-level `"types": "./dist/api.d.ts"` field.
+
+## Build, test, and run this repository
 
 ```bash
 npm install
-npx nx build adr-fitness
+npm run build
+npm test
+npm run typecheck
+npm run lint
 ```
 
-`build` compiles TypeScript into `tools/adr-fitness/dist` and adds a `#!/usr/bin/env node` line to `dist/bin.js`.
-
-```bash
-npx nx test adr-fitness
-npx nx test adr-fitness -- --testPathPattern=cli
-npx nx typecheck adr-fitness
-npx nx lint adr-fitness
-```
-
-Jest arguments go after `--`.
-
-Build before you run the CLI:
-
-```bash
-node tools/adr-fitness/dist/bin.js check tools/adr-fitness/fixtures/ok-manual
-```
+`build` compiles TypeScript into `dist/` and adds a `#!/usr/bin/env node` line to `dist/bin.js`. After a local build, `npx adr-fitness` runs that executable.
 
 ## Commands
 
-After `npx nx build adr-fitness`, run the built file with `node`. There is no `adr-fitness` command on your PATH.
-
 ```bash
-node tools/adr-fitness/dist/bin.js <check|rehash> [root]
-node tools/adr-fitness/dist/bin.js plan <plan.md> [root]
-node tools/adr-fitness/dist/bin.js --help
-node tools/adr-fitness/dist/bin.js -h
+npx adr-fitness <check|rehash> [root]
+npx adr-fitness plan <plan.md> [root]
+npx adr-fitness --help
+npx adr-fitness -h
 ```
 
 `--help` prints `Usage: adr-fitness <check|rehash|plan> [args]`. That line names the program. It is not a shell command.
@@ -52,7 +44,7 @@ No arguments prints usage to stderr and exits 2. `--help` and `-h` print the sam
 Reads the ADRs and their `*.fitness.yaml` sidecars, runs the meta-checks, builds the repo model, runs the check function of every `automated` claim that names one, and prints a report on stdout.
 
 ```bash
-node tools/adr-fitness/dist/bin.js check tools/adr-fitness/fixtures/checks-violation
+npx adr-fitness check fixtures/checks-violation
 ```
 
 ```
@@ -102,7 +94,7 @@ When any meta-check fails, check functions do not run, and each `automated` chec
 Reads one `adr-fitness` declared-changes block from a design plan, applies it to the repo model as an overlay, runs the check functions against the overlay, and prints a JSON report on stdout. The plan path is relative to the current directory. `[root]` defaults to the current directory.
 
 ```bash
-node tools/adr-fitness/dist/bin.js plan tools/adr-fitness/fixtures/plan-add-import/plan.md tools/adr-fitness/fixtures/plan-add-import
+npx adr-fitness plan fixtures/plan-add-import/plan.md fixtures/plan-add-import
 ```
 
 ```json
@@ -196,7 +188,7 @@ Import targets, package membership, and tsconfig options are recomputed on the o
 For each sidecar paired with an ADR, rewrites `decisionHash` from the ADR's decision section and `checksHash` from the ADR's check file. It edits those files in place and prints nothing when it succeeds. Run it after you edit a decision section or any file in `checksDir`, and commit the sidecar change with that edit.
 
 ```bash
-node tools/adr-fitness/dist/bin.js rehash path/to/project
+npx adr-fitness rehash path/to/project
 ```
 
 `checksHash` covers `<checksDir>/<adr>.ts`, every file it imports inside `checksDir`, and the engine's shipped API contract (`api-contract.json`). When an ADR has no check file, `rehash` removes `checksHash` from its sidecar.
@@ -228,7 +220,7 @@ export function noFs(query: Query): readonly Violation[] {
 
 An empty list passes. The engine transpiles the file in memory and runs each claim in its own `node:vm` context, with no filesystem, environment, network, or clock. That context stops accidental access. It is not a security sandbox.
 
-`Query` exposes `modules`, `packages`, `configs`, `configValue`, `importsFrom`, `importersOf`, `callsIn`, `exportsOf`, and `statementsOf`. The types are in `src/adr-fitness.d.ts`. A selector (`modules`, `packages`, `configs`, `configValue`) that matches nothing fails the claim, unless the call passes `{ allowEmpty: true }`. A check that never gets a non-empty result from a selector fails with `inspected nothing`. So does a check that throws, returns a promise, or runs longer than `checkTimeoutMs`.
+`Query` exposes `modules`, `packages`, `configs`, `configValue`, `importsFrom`, `importersOf`, `callsIn`, `exportsOf`, and `statementsOf`. The published types are `dist/api.d.ts`. A selector (`modules`, `packages`, `configs`, `configValue`) that matches nothing fails the claim, unless the call passes `{ allowEmpty: true }`. A check that never gets a non-empty result from a selector fails with `inspected nothing`. So does a check that throws, returns a promise, or runs longer than `checkTimeoutMs`.
 
 ## Spec-backed claims
 

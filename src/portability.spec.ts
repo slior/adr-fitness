@@ -6,14 +6,11 @@ import { runCheck } from "./check-cmd.js";
 
 const srcRoot = dirname(fileURLToPath(import.meta.url));
 const pkgRoot = join(srcRoot, "..");
-const repoRoot = join(pkgRoot, "..", "..");
 const fixturesRoot = join(pkgRoot, "fixtures");
 const madrRoot = join(fixturesRoot, "madr-heading");
 
-const HOST_IMPORT = /from\s+["']@example\//;
 const FAST_GLOB_IMPORT = /["']fast-glob["']/;
 const PICOMATCH_TYPES_IMPORT = /from\s+["']@types\/picomatch["']/;
-const WALK_DEPS = ["fast-glob", "ignore", "picomatch", "@types/picomatch"] as const;
 const CHECK_API_FILES = [
   "query.ts",
   "api.ts",
@@ -46,42 +43,34 @@ describe("portability", () => {
     expect(code).toBe(0);
   });
 
-  it("does not import @example packages", () => {
-    for (const file of walk(srcRoot)) {
-      const text = readFileSync(file, "utf8");
-      expect(text).not.toMatch(HOST_IMPORT);
-    }
-  });
-
-  it("does not import @example from the plan command path", () => {
+  it("does not import createQuery from the plan command path", () => {
     const text = readFileSync(join(srcRoot, "plan-cmd.ts"), "utf8");
-    expect(text).not.toMatch(HOST_IMPORT);
     expect(text).not.toMatch(/\bcreateQuery\b/);
   });
 
-  it("does not leak fast-glob or @example into check fixtures or the check API", () => {
+  it("does not leak fast-glob into check fixtures or the check API", () => {
     const checkFiles = walk(fixturesRoot).filter(isCheckFixture);
     expect(checkFiles.length).toBeGreaterThan(0);
     for (const file of checkFiles) {
       const text = readFileSync(file, "utf8");
-      expect(text).not.toMatch(HOST_IMPORT);
       expect(text).not.toMatch(FAST_GLOB_IMPORT);
     }
     for (const name of CHECK_API_FILES) {
       const text = readFileSync(join(srcRoot, name), "utf8");
       expect(text).not.toMatch(FAST_GLOB_IMPORT);
-      expect(text).not.toMatch(HOST_IMPORT);
     }
     expect(readFileSync(join(srcRoot, "query.ts"), "utf8")).toMatch(/from\s+["']picomatch["']/);
   });
 
-  it("lists walk/match deps in root package.json and does not import @types/picomatch", () => {
-    const pkg = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")) as {
+  it("lists runtime walk/match deps in package.json and does not import @types/picomatch", () => {
+    const pkg = JSON.parse(readFileSync(join(pkgRoot, "package.json"), "utf8")) as {
+      readonly dependencies?: Record<string, string>;
       readonly devDependencies?: Record<string, string>;
     };
-    for (const dep of WALK_DEPS) {
-      expect(pkg.devDependencies).toHaveProperty(dep);
+    for (const dep of ["fast-glob", "ignore", "picomatch", "yaml"] as const) {
+      expect(pkg.dependencies).toHaveProperty(dep);
     }
+    expect(pkg.devDependencies).toHaveProperty("@types/picomatch");
     for (const file of walk(srcRoot)) {
       const text = readFileSync(file, "utf8");
       expect(text).not.toMatch(PICOMATCH_TYPES_IMPORT);

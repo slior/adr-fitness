@@ -1,6 +1,5 @@
-// Finishes the adr-fitness build after tsc. The Nx build target in
-// project.json runs `tsc -p tsconfig.lib.json && node scripts/postbuild.mjs`
-// with its working directory set to tools/adr-fitness.
+// Finishes the adr-fitness build after tsc. `npm run build` runs
+// `tsc -p tsconfig.lib.json && node scripts/postbuild.mjs`.
 //
 // tsc emits JavaScript and nothing else. dist/bin.js still needs a Node
 // shebang and the executable bit before it can be run as a program. The

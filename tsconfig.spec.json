@@ -1,8 +1,7 @@
 {
   "extends": "./tsconfig.lib.json",
   "compilerOptions": {
-    "composite": true,
-    "outDir": "dist/spec",
+    "noEmit": true,
     "types": ["jest", "node"]
   },
   "include": ["src/**/*.ts"],
